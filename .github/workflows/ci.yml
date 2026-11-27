@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.22", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go vet
+        run: go vet ./...
+      - name: go test -race
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+      - name: coverage
+        run: go tool cover -func=coverage.out | tail -1
+      - name: demo
+        run: go run ./cmd/ofb-demo
+
+  sandbox:
+    name: sandbox server smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: start and query over mTLS
+        run: |
+          go build -o /tmp/ofb-sandbox ./cmd/ofb-sandbox
+          /tmp/ofb-sandbox -addr 127.0.0.1:8443 -dir /tmp/sbx &
+          sleep 2
+          curl -sf --cacert /tmp/sbx/ca.pem --cert /tmp/sbx/client.pem --key /tmp/sbx/client-key.pem \
+            https://127.0.0.1:8443/.well-known/openid-configuration | grep -q require_pushed_authorization_requests
+          ! curl -sf --cacert /tmp/sbx/ca.pem https://127.0.0.1:8443/.well-known/openid-configuration
